@@ -1,6 +1,6 @@
-zensical~=0.1.3
+zensical~=0.0.67
 git+https://github.com/squidfunk/mike.git
-ty==0.0.109
+ty==0.0.112
 pytest==9.2.0
 pytest-codspeed==5.0.4
 ruff==0.17.6
