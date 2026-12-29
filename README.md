@@ -114,3 +114,8 @@ Or:
 ```shell
 maturin develop --release
 ```
+
+## Code signing policy
+
+Thanks to [SignPath.io](https://signpath.io) for providing free code signing on Windows
+binaries, with a certificate by [SignPath Foundation](https://signpath.org).
