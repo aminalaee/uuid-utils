@@ -7,6 +7,7 @@ on:
     tags:
       - "*"
   pull_request:
+  workflow_dispatch:
 
 jobs:
   lint:
@@ -363,10 +364,91 @@ jobs:
           name: wheels-emscripten-${{ matrix.python-version }}
           path: dist
 
+  sign-windows:
+    name: "Windows: test signing"
+    if: github.event_name == 'workflow_dispatch'
+    needs: [windows, windows-freethreading]
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: pip install wheel
+      - uses: actions/download-artifact@v8
+        with:
+          path: target/signing/unsigned
+          pattern: wheels-windows-*
+          merge-multiple: true
+      - name: Extract extension modules
+        run: make signing-unpack
+      - name: Upload unsigned extension modules
+        id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-pyd
+          path: target/signing/unsigned-pyd/*.pyd
+          if-no-files-found: error
+      - name: Sign with SignPath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: test-signing
+          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+          output-artifact-directory: target/signing/signed-pyd
+      - name: Repack wheels
+        run: make signing-repack
+      - name: Upload test-signed wheels
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-signed-wheels
+          path: target/signing/signed
+          if-no-files-found: error
+
+  verify-windows-signing:
+    name: "Windows: verify test signing"
+    needs: [sign-windows]
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v8
+        with:
+          name: test-signed-wheels
+          path: signed
+      - name: Verify signed wheels
+        run: |
+          pip install wheel
+          foreach ($wheel in Get-ChildItem signed -Filter *.whl) {
+            # `wheel unpack` checks every file against the hashes in `RECORD`:
+            wheel unpack $wheel.FullName --dest (Join-Path verify $wheel.BaseName)
+            if ($LASTEXITCODE -ne 0) { throw "$($wheel.Name) does not match its RECORD" }
+            $pyd = Get-ChildItem (Join-Path verify $wheel.BaseName) -Recurse -Filter *.pyd
+            $signature = Get-AuthenticodeSignature $pyd.FullName
+            $signature | Format-List Path, Status, StatusMessage, SignerCertificate
+            # The test certificate is self-signed, so the status is not `Valid` here:
+            if (-not $signature.SignerCertificate) { throw "$($wheel.Name) is not signed" }
+            if ($signature.Status -eq 'HashMismatch') { throw "$($wheel.Name) has a broken signature" }
+          }
+      - name: Install and test uuid_utils
+        run: |
+          pip install uuid_utils --no-index --find-links signed
+          if ($LASTEXITCODE -ne 0) { throw 'Install failed' }
+          pip install pytest pytest-codspeed
+          pytest -v .
+
   release:
     name: Release
     runs-on: ubuntu-latest
-    if: "startsWith(github.ref, 'refs/tags/')"
+    if: "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')"
     permissions:
       id-token: write
       contents: write
